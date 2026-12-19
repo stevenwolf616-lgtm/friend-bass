@@ -149,7 +149,13 @@
     .msg-row.incoming .reply-quote { background: rgba(255, 255, 255, 0.75); border-left-color: var(--pink-500); }
     .msg-image { max-width: 220px; border-radius: 14px; display: block; margin-bottom: 4px; }
     .reaction-pill { position: absolute; bottom: -10px; right: 10px; background: #fff; border: 1px solid var(--border-soft); border-radius: 999px; padding: 1px 6px; font-size: 0.78rem; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); }
-    .msg-meta { font-size: 0.68rem; color: var(--text-muted); margin-top: 4px; padding: 0 4px; }
+    .msg-meta { font-size: 0.68rem; color: var(--text-muted); margin-top: 4px; padding: 0 4px; display: inline-flex; align-items: center; gap: 5px; }
+    .msg-status.seen { color: var(--pink-600); font-weight: 700; }
+    .msg-status.not-sent { color: var(--danger); font-weight: 700; }
+    .retry-btn {
+      border: none; background: #ffe3ea; color: var(--danger); border-radius: 999px;
+      padding: 1px 7px; font-size: 0.66rem; font-weight: 700; cursor: pointer;
+    }
     .msg-actions-btn { border: none; background: transparent; color: var(--text-muted); font-size: 1rem; cursor: pointer; padding: 4px; border-radius: 50%; }
     .typing-indicator { align-self: flex-start; background: var(--pink-100); color: var(--pink-600); font-size: 0.78rem; font-weight: 700; padding: 7px 12px; border-radius: 999px; display: none; }
     .typing-indicator.active { display: inline-block; }
@@ -310,6 +316,7 @@
     replyTo: null,
     selectedMsgId: null,
     currentMsgs: [],
+    pendingMsgs: [],
     unsubMessages: null
   };
 
@@ -318,7 +325,7 @@
   const toAuthEmail = (handle) => `${handle}@friendbase.local`;
   const chatIdFor = (uidA, uidB) => [uidA, uidB].sort().join("_");
   const formatTime = (ts) => {
-    if (!ts || !ts.toDate) return "sending...";
+    if (!ts || !ts.toDate) return "pending";
     return ts.toDate().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   };
 
@@ -442,6 +449,7 @@
       await signOut(auth);
       state.currentUser = null;
       state.activePeer = null;
+      state.pendingMsgs = [];
       showScreen("loginScreen");
     }
   });
@@ -545,9 +553,22 @@
     const cid = chatIdFor(state.currentUser.uid, peer.uid);
     const q = query(collection(db, "chats", cid, "messages"), orderBy("createdAt", "asc"));
 
-    state.unsubMessages = onSnapshot(q, (snap) => {
+    state.unsubMessages = onSnapshot(q, async (snap) => {
       state.currentMsgs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       renderMessages();
+
+      // Mark incoming unread messages as seen while this chat is open
+      const unreadUpdates = snap.docs
+        .filter((d) => {
+          const data = d.data();
+          return data.sender !== state.currentUser.uid && data.seen !== true && !data.unsent;
+        })
+        .map((d) => updateDoc(doc(db, "chats", cid, "messages", d.id), {
+          seen: true,
+          seenAt: serverTimestamp()
+        }).catch(() => {}));
+
+      if (unreadUpdates.length) await Promise.all(unreadUpdates);
     });
 
     showScreen("chatScreen");
@@ -562,14 +583,25 @@
     renderSearchResults($("searchInput").value);
   });
 
+  function getDeliveryStatus(msg) {
+    if (msg.unsent) return { label: "", cls: "" };
+    if (msg.localStatus === "not sent") return { label: "not sent", cls: "not-sent" };
+    if (msg.seen === true) return { label: "seen", cls: "seen" };
+    return { label: "sent", cls: "sent" };
+  }
+
   function renderMessages() {
     const box = $("chatMessages");
     const typingEl = $("typingIndicator");
     box.querySelectorAll(".msg-row").forEach((n) => n.remove());
 
-    const msgs = state.currentMsgs || [];
-    msgs.forEach((msg, idx) => {
+    const activeCid = state.activePeer ? chatIdFor(state.currentUser.uid, state.activePeer.uid) : null;
+    const localPending = state.pendingMsgs.filter((m) => m.chatId === activeCid);
+    const msgs = [...state.currentMsgs, ...localPending];
+
+    msgs.forEach((msg) => {
       const isMine = msg.sender === state.currentUser.uid;
+      const isPending = Boolean(msg.localId);
       const row = document.createElement("div");
       row.className = `msg-row ${isMine ? "outgoing" : "incoming"}`;
 
@@ -578,18 +610,32 @@
       const bodyHtml = msg.unsent ? "Message unsent" : escapeHtml(msg.text || "");
       const reactionHtml = msg.reaction && !msg.unsent ? `<span class="reaction-pill">${msg.reaction}</span>` : "";
 
+      let metaHtml = formatTime(msg.createdAt);
+      if (isMine) {
+        const st = getDeliveryStatus(msg);
+        const retryHtml = msg.localStatus === "not sent"
+          ? `<button class="retry-btn" type="button" data-local-id="${msg.localId}">Retry</button>`
+          : "";
+        metaHtml = `${metaHtml}${st.label ? ` • <span class="msg-status ${st.cls}">${st.label}</span>` : ""}${retryHtml}`;
+      }
+
       row.innerHTML = `
         <div class="bubble-wrap">
           <div class="bubble ${msg.unsent ? "unsent" : ""}">${quoteHtml}${imgHtml}${bodyHtml}${reactionHtml}</div>
-          ${!msg.unsent ? `<button class="msg-actions-btn" type="button" title="Actions">•••</button>` : ""}
+          ${!msg.unsent && !isPending ? `<button class="msg-actions-btn" type="button" title="Actions">•••</button>` : ""}
         </div>
-        <div class="msg-meta">${formatTime(msg.createdAt)}${isMine && idx === msgs.length - 1 ? " • Sent" : ""}</div>
+        <div class="msg-meta">${metaHtml}</div>
       `;
+
+      const retryBtn = row.querySelector(".retry-btn");
+      if (retryBtn) {
+        retryBtn.addEventListener("click", () => retryPendingMessage(retryBtn.dataset.localId));
+      }
 
       const bubble = row.querySelector(".bubble");
       let lastTap = 0;
       bubble.addEventListener("click", async () => {
-        if (msg.unsent) return;
+        if (msg.unsent || isPending) return;
         const now = Date.now();
         if (now - lastTap < 320) {
           const cid = chatIdFor(state.currentUser.uid, state.activePeer.uid);
@@ -607,6 +653,41 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  async function commitMessageToFirestore(payload) {
+    await setDoc(doc(db, "chats", payload.chatId), {
+      members: [state.currentUser.uid, payload.peerUid],
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+
+    await addDoc(collection(db, "chats", payload.chatId, "messages"), {
+      sender: state.currentUser.uid,
+      text: payload.text,
+      image: payload.image || null,
+      createdAt: serverTimestamp(),
+      reaction: null,
+      replyTo: payload.replyTo,
+      unsent: false,
+      seen: false,
+      seenAt: null
+    });
+  }
+
+  async function retryPendingMessage(localId) {
+    const pending = state.pendingMsgs.find((m) => m.localId === localId);
+    if (!pending) return;
+    pending.localStatus = "sending";
+    renderMessages();
+
+    try {
+      await commitMessageToFirestore(pending);
+      state.pendingMsgs = state.pendingMsgs.filter((m) => m.localId !== localId);
+      renderMessages();
+    } catch {
+      pending.localStatus = "not sent";
+      renderMessages();
+    }
+  }
+
   async function sendMessage({ text = "", image = null }) {
     const clean = text.trim();
     if (!clean && !image) return;
@@ -618,20 +699,31 @@
     $("replyBanner").classList.remove("active");
     $("chatInput").value = "";
 
-    await setDoc(doc(db, "chats", cid), {
-      members: [state.currentUser.uid, state.activePeer.uid],
-      updatedAt: serverTimestamp()
-    }, { merge: true });
-
-    await addDoc(collection(db, "chats", cid, "messages"), {
+    const localId = `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const pendingItem = {
+      localId,
+      chatId: cid,
+      peerUid: state.activePeer.uid,
       sender: state.currentUser.uid,
       text: clean,
       image: image || null,
-      createdAt: serverTimestamp(),
-      reaction: null,
       replyTo: replyCopy,
-      unsent: false
-    });
+      unsent: false,
+      seen: false,
+      localStatus: "not sent"
+    };
+
+    state.pendingMsgs.push(pendingItem);
+    renderMessages();
+
+    try {
+      await commitMessageToFirestore(pendingItem);
+      state.pendingMsgs = state.pendingMsgs.filter((m) => m.localId !== localId);
+      renderMessages();
+    } catch {
+      pendingItem.localStatus = "not sent";
+      renderMessages();
+    }
   }
 
   $("sendBtn").addEventListener("click", () => sendMessage({ text: $("chatInput").value }));
