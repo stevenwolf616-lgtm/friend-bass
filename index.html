@@ -58,6 +58,13 @@
     }
     .icon-btn:active { transform: scale(0.93); background: var(--pink-200); }
 
+    .profile-chip {
+      display: inline-flex; align-items: center; gap: 7px; border: none;
+      background: var(--pink-100); color: var(--pink-600); padding: 4px 11px 4px 5px;
+      border-radius: 999px; font-size: 0.8rem; font-weight: 800; cursor: pointer;
+    }
+    .profile-chip:active { background: var(--pink-200); }
+
     .login-wrap {
       flex: 1; display: flex; flex-direction: column; justify-content: center;
       padding: 24px; gap: 18px; overflow-y: auto;
@@ -66,10 +73,24 @@
       background: var(--card-bg); border: 1px solid var(--border-soft);
       border-radius: 24px; padding: 24px 20px; box-shadow: var(--shadow);
     }
+    .login-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 10px;
+    }
     .hero-badge {
       display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
       border-radius: 999px; background: var(--pink-100); color: var(--pink-600);
-      font-size: 0.78rem; font-weight: 700; margin-bottom: 10px;
+      font-size: 0.78rem; font-weight: 700;
+    }
+    .login-avatar-picker {
+      position: relative; width: 62px; height: 62px; border-radius: 50%;
+      border: 2px solid var(--pink-200); padding: 0; background: var(--pink-100);
+      cursor: pointer; flex-shrink: 0; overflow: hidden;
+    }
+    .login-avatar-badge {
+      position: absolute; right: 0; bottom: 0; width: 22px; height: 22px;
+      border-radius: 50%; background: var(--pink-600); color: #fff;
+      font-size: 0.7rem; display: grid; place-items: center; border: 2px solid #fff;
     }
     .login-card h1 { margin: 0 0 6px; font-size: 1.55rem; }
     .login-card p { margin: 0 0 18px; color: var(--text-muted); font-size: 0.9rem; line-height: 1.4; }
@@ -122,6 +143,10 @@
       width: 46px; height: 46px; border-radius: 50%; flex-shrink: 0;
       display: grid; place-items: center; font-weight: 800; color: #fff; font-size: 1.05rem;
       background: linear-gradient(135deg, var(--pink-400), var(--pink-600));
+      overflow: hidden; position: relative;
+    }
+    .avatar-circle img {
+      width: 100%; height: 100%; object-fit: cover; display: block;
     }
     .user-meta { flex: 1; min-width: 0; }
     .user-handle { font-weight: 800; font-size: 0.96rem; }
@@ -178,6 +203,13 @@
     .sheet-action { width: 100%; border: none; background: transparent; text-align: left; padding: 14px 8px; font-size: 0.98rem; font-weight: 700; color: var(--text-main); border-bottom: 1px solid #faebf2; cursor: pointer; }
     .sheet-action.danger { color: var(--danger); }
     .sheet-action:last-child { border-bottom: none; }
+
+    .profile-sheet-header {
+      display: flex; align-items: center; gap: 14px; padding-bottom: 14px;
+      border-bottom: 1px solid var(--border-soft); margin-bottom: 6px;
+    }
+    .profile-sheet-title { font-size: 1.05rem; font-weight: 800; }
+    .profile-sheet-sub { font-size: 0.82rem; color: var(--text-muted); }
   </style>
 </head>
 <body>
@@ -189,9 +221,16 @@
     </div>
     <div class="login-wrap">
       <div class="login-card">
-        <div class="hero-badge">Private • Unique @handles</div>
+        <div class="login-header">
+          <div class="hero-badge">Private • Unique @handles</div>
+          <button id="loginAvatarBtn" class="login-avatar-picker" type="button" title="Choose profile photo">
+            <span id="loginAvatarInner" class="avatar-circle" style="width:100%;height:100%;">?</span>
+            <span class="login-avatar-badge">📷</span>
+          </button>
+          <input id="loginAvatarInput" type="file" accept="image/*" hidden />
+        </div>
         <h1>Welcome to Friend Base</h1>
-        <p>Claim a unique <strong>@username</strong> so you and your partner can find each other and chat in real time.</p>
+        <p>Claim a unique <strong>@username</strong> and set a profile picture so you and your partner recognize each other.</p>
         <div class="mode-tabs">
           <button id="tabLogin" class="mode-tab active" type="button">Log In</button>
           <button id="tabSignup" class="mode-tab" type="button">Create Username</button>
@@ -217,7 +256,10 @@
     <div class="topbar">
       <div class="brand-title">Friend Base</div>
       <div style="display:flex;gap:8px;align-items:center;">
-        <button id="accountMenuBtn" class="icon-btn" type="button" style="width:auto;padding:0 12px;font-size:0.8rem;">@me</button>
+        <button id="accountMenuBtn" class="profile-chip" type="button" title="Profile & account">
+          <span id="headerAvatar" class="avatar-circle" style="width:26px;height:26px;font-size:0.72rem;">@</span>
+          <span id="headerHandle">@me</span>
+        </button>
         <button id="focusSearchBtn" class="icon-btn" type="button" title="Search">🔍</button>
       </div>
     </div>
@@ -259,6 +301,23 @@
   </section>
 </div>
 
+<div id="profileBackdrop" class="sheet-backdrop">
+  <div class="sheet">
+    <div class="profile-sheet-header">
+      <div id="profileSheetAvatar" class="avatar-circle" style="width:56px;height:56px;font-size:1.25rem;">@</div>
+      <div>
+        <div id="profileSheetDisplay" class="profile-sheet-title">User</div>
+        <div id="profileSheetHandle" class="profile-sheet-sub">@handle</div>
+      </div>
+    </div>
+    <button id="changeAvatarBtn" class="sheet-action" type="button">🖼 Change Profile Picture</button>
+    <input id="profileAvatarInput" type="file" accept="image/*" hidden />
+    <button id="removeAvatarBtn" class="sheet-action" type="button">✕ Remove Profile Picture</button>
+    <button id="logoutBtn" class="sheet-action danger" type="button">🚪 Log Out</button>
+    <button id="profileCloseBtn" class="sheet-action" type="button">Cancel</button>
+  </div>
+</div>
+
 <div id="sheetBackdrop" class="sheet-backdrop">
   <div class="sheet">
     <div id="reactionBar" class="reaction-bar">
@@ -288,6 +347,7 @@
     getFirestore,
     doc,
     getDoc,
+    updateDoc,
     collection,
     query,
     where,
@@ -312,6 +372,7 @@
   const state = {
     mode: "login",
     currentUser: null,
+    draftLoginAvatar: null,
     activePeer: null,
     replyTo: null,
     selectedMsgId: null,
@@ -329,6 +390,40 @@
     return ts.toDate().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   };
 
+  function setAvatarEl(el, photoURL, fallbackText) {
+    if (!el) return;
+    const initial = (fallbackText || "?")[0].toUpperCase();
+    if (photoURL) {
+      el.innerHTML = `<img src="${photoURL}" alt="${initial}" />`;
+    } else {
+      el.textContent = initial;
+    }
+  }
+
+  function compressAvatarFile(file, size = 160, quality = 0.78) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Could not read image."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Invalid image file."));
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext("2d");
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function showScreen(id) {
     document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
     $(id).classList.add("active");
@@ -343,6 +438,35 @@
     validateHandlePreview();
   }
 
+  let previewLookupTimer = null;
+  let previewToken = 0;
+
+  async function lookupHandleAvatar(handle) {
+    const token = ++previewToken;
+    if (handle.length < 3) {
+      if (!state.draftLoginAvatar) setAvatarEl($("loginAvatarInner"), null, handle || "?");
+      return;
+    }
+    try {
+      const hSnap = await getDoc(doc(db, "usernames", handle));
+      if (token !== previewToken) return;
+      if (!hSnap.exists()) {
+        if (!state.draftLoginAvatar) setAvatarEl($("loginAvatarInner"), null, handle);
+        return;
+      }
+      const uid = hSnap.data()?.uid;
+      if (!uid) return;
+      const uSnap = await getDoc(doc(db, "users", uid));
+      if (token !== previewToken) return;
+      const photoURL = uSnap.exists() ? uSnap.data()?.photoURL || null : null;
+      if (!state.draftLoginAvatar) {
+        setAvatarEl($("loginAvatarInner"), photoURL, handle);
+      }
+    } catch {
+      if (!state.draftLoginAvatar) setAvatarEl($("loginAvatarInner"), null, handle);
+    }
+  }
+
   function validateHandlePreview() {
     const raw = $("authUsername").value;
     const clean = normalizeHandle(raw);
@@ -350,16 +474,35 @@
     if (!raw.trim()) {
       hint.textContent = "Use lowercase letters, numbers, or _";
       hint.className = "handle-hint";
+      if (!state.draftLoginAvatar) setAvatarEl($("loginAvatarInner"), null, "?");
       return;
     }
     if (clean.length < 3) {
       hint.textContent = "At least 3 characters required";
       hint.className = "handle-hint err";
+      if (!state.draftLoginAvatar) setAvatarEl($("loginAvatarInner"), null, clean);
       return;
     }
     hint.textContent = state.mode === "signup" ? `Will claim @${clean}` : `Signing in as @${clean}`;
     hint.className = "handle-hint";
+    clearTimeout(previewLookupTimer);
+    previewLookupTimer = setTimeout(() => lookupHandleAvatar(clean), 250);
   }
+
+  $("loginAvatarBtn").addEventListener("click", () => $("loginAvatarInput").click());
+  $("loginAvatarInput").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressAvatarFile(file);
+      state.draftLoginAvatar = dataUrl;
+      setAvatarEl($("loginAvatarInner"), dataUrl, normalizeHandle($("authUsername").value) || "?");
+    } catch (err) {
+      $("authError").textContent = err.message;
+      $("authError").style.display = "block";
+    }
+    e.target.value = "";
+  });
 
   $("tabLogin").addEventListener("click", () => setAuthMode("login"));
   $("tabSignup").addEventListener("click", () => setAuthMode("signup"));
@@ -393,24 +536,33 @@
         const cred = await createUserWithEmailAndPassword(auth, toAuthEmail(handle), pass);
         const uid = cred.user.uid;
         const display = handle.replace(/_/g, " ").toUpperCase();
+        const photoURL = state.draftLoginAvatar || null;
 
         await runTransaction(db, async (tx) => {
           const existing = await tx.get(handleRef);
           if (existing.exists()) throw new Error(`@${handle} is already taken.`);
           tx.set(handleRef, { uid });
-          tx.set(doc(db, "users", uid), { uid, username: handle, display });
+          tx.set(doc(db, "users", uid), { uid, username: handle, display, photoURL });
         });
 
-        state.currentUser = { uid, username: handle, display };
+        state.currentUser = { uid, username: handle, display, photoURL };
       } else {
         const cred = await signInWithEmailAndPassword(auth, toAuthEmail(handle), pass);
         const uid = cred.user.uid;
-        const profileSnap = await getDoc(doc(db, "users", uid));
+        const userRef = doc(db, "users", uid);
+        const profileSnap = await getDoc(userRef);
         const profile = profileSnap.exists() ? profileSnap.data() : null;
         const username = profile?.username || handle;
         const display = profile?.display || username.replace(/_/g, " ").toUpperCase();
-        state.currentUser = { uid, username, display };
+        let photoURL = profile?.photoURL || null;
+
+        if (state.draftLoginAvatar) {
+          photoURL = state.draftLoginAvatar;
+          await updateDoc(userRef, { photoURL }).catch(() => {});
+        }
+        state.currentUser = { uid, username, display, photoURL };
       }
+      state.draftLoginAvatar = null;
       enterSearchScreen();
     } catch (err) {
       errBox.textContent = (err.message || "Authentication failed").replace("Firebase:", "").trim();
@@ -429,27 +581,81 @@
         state.currentUser = {
           uid: user.uid,
           username: handle,
-          display: profile?.display || handle.replace(/_/g, " ").toUpperCase()
+          display: profile?.display || handle.replace(/_/g, " ").toUpperCase(),
+          photoURL: profile?.photoURL || null
         };
         enterSearchScreen();
       }
     }
   });
 
+  function syncMyProfileUI() {
+    if (!state.currentUser) return;
+    $("headerHandle").textContent = `@${state.currentUser.username}`;
+    setAvatarEl($("headerAvatar"), state.currentUser.photoURL, state.currentUser.username);
+    setAvatarEl($("profileSheetAvatar"), state.currentUser.photoURL, state.currentUser.username);
+    $("profileSheetDisplay").textContent = state.currentUser.display;
+    $("profileSheetHandle").textContent = `@${state.currentUser.username}`;
+    $("removeAvatarBtn").style.display = state.currentUser.photoURL ? "block" : "none";
+  }
+
   function enterSearchScreen() {
-    $("accountMenuBtn").textContent = `@${state.currentUser.username}`;
+    syncMyProfileUI();
     $("searchInput").value = "";
     renderSearchResults("");
     showScreen("searchScreen");
   }
 
-  $("accountMenuBtn").addEventListener("click", async () => {
+  function openProfileSheet() {
+    syncMyProfileUI();
+    $("profileBackdrop").classList.add("active");
+  }
+  function closeProfileSheet() {
+    $("profileBackdrop").classList.remove("active");
+  }
+
+  $("accountMenuBtn").addEventListener("click", openProfileSheet);
+  $("profileCloseBtn").addEventListener("click", closeProfileSheet);
+  $("profileBackdrop").addEventListener("click", (e) => {
+    if (e.target === $("profileBackdrop")) closeProfileSheet();
+  });
+
+  $("changeAvatarBtn").addEventListener("click", () => $("profileAvatarInput").click());
+  $("profileAvatarInput").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !state.currentUser) return;
+    try {
+      const photoURL = await compressAvatarFile(file);
+      await updateDoc(doc(db, "users", state.currentUser.uid), { photoURL });
+      state.currentUser.photoURL = photoURL;
+      syncMyProfileUI();
+      renderSearchResults($("searchInput").value);
+    } catch (err) {
+      alert(err.message || "Could not update profile picture.");
+    }
+    e.target.value = "";
+    closeProfileSheet();
+  });
+
+  $("removeAvatarBtn").addEventListener("click", async () => {
+    if (!state.currentUser) return;
+    await updateDoc(doc(db, "users", state.currentUser.uid), { photoURL: null });
+    state.currentUser.photoURL = null;
+    syncMyProfileUI();
+    renderSearchResults($("searchInput").value);
+    closeProfileSheet();
+  });
+
+  $("logoutBtn").addEventListener("click", async () => {
+    closeProfileSheet();
     if (confirm(`Signed in as @${state.currentUser.username}. Log out?`)) {
       if (state.unsubMessages) { state.unsubMessages(); state.unsubMessages = null; }
       await signOut(auth);
       state.currentUser = null;
       state.activePeer = null;
       state.pendingMsgs = [];
+      state.draftLoginAvatar = null;
+      setAvatarEl($("loginAvatarInner"), null, "?");
       showScreen("loginScreen");
     }
   });
@@ -512,8 +718,11 @@
   function makeUserCard(user, badgeText) {
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "user-card";
+    const avatarHtml = user.photoURL
+      ? `<img src="${user.photoURL}" alt="${user.username}" />`
+      : user.username[0].toUpperCase();
     btn.innerHTML = `
-      <div class="avatar-circle">${user.username[0].toUpperCase()}</div>
+      <div class="avatar-circle">${avatarHtml}</div>
       <div class="user-meta">
         <div class="user-handle">@${user.username}</div>
         <div class="user-sub">${user.display} • Tap to message</div>
@@ -524,11 +733,12 @@
     return btn;
   }
 
-  window.FriendBase = { state, $, chatIdFor, formatTime, showScreen, renderSearchResults, db };
+  window.FriendBase = { state, $, chatIdFor, formatTime, showScreen, renderSearchResults, setAvatarEl, db };
 </script>
 <script type="module">
   import {
     doc,
+    getDoc,
     setDoc,
     updateDoc,
     collection,
@@ -539,15 +749,23 @@
     serverTimestamp
   } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
-  const { state, $, chatIdFor, formatTime, showScreen, renderSearchResults, db } = window.FriendBase;
+  const { state, $, chatIdFor, formatTime, showScreen, renderSearchResults, setAvatarEl, db } = window.FriendBase;
 
-  function openChat(peer) {
+  async function openChat(peer) {
     state.activePeer = peer;
     state.replyTo = null;
     $("replyBanner").classList.remove("active");
-    $("chatAvatar").textContent = peer.username[0].toUpperCase();
+    setAvatarEl($("chatAvatar"), peer.photoURL, peer.username);
     $("chatPeerName").textContent = peer.display || peer.username.toUpperCase();
     $("chatPeerStatus").textContent = `@${peer.username} • live`;
+
+    // Refresh peer's latest profile picture if they changed it
+    getDoc(doc(db, "users", peer.uid)).then((snap) => {
+      if (!snap.exists() || state.activePeer?.uid !== peer.uid) return;
+      const latest = snap.data();
+      state.activePeer = { ...state.activePeer, ...latest };
+      setAvatarEl($("chatAvatar"), latest.photoURL, latest.username || peer.username);
+    }).catch(() => {});
 
     if (state.unsubMessages) state.unsubMessages();
     const cid = chatIdFor(state.currentUser.uid, peer.uid);
@@ -557,7 +775,6 @@
       state.currentMsgs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       renderMessages();
 
-      // Mark incoming unread messages as seen while this chat is open
       const unreadUpdates = snap.docs
         .filter((d) => {
           const data = d.data();
