@@ -389,4 +389,324 @@
 
         await runTransaction(db, async (tx) => {
           const existing = await tx.get(handleRef);
-          if (existing.exists()) 
+          if (existing.exists()) throw new Error(`@${handle} is already taken.`);
+          tx.set(handleRef, { uid });
+          tx.set(doc(db, "users", uid), { uid, username: handle, display });
+        });
+
+        state.currentUser = { uid, username: handle, display };
+      } else {
+        const cred = await signInWithEmailAndPassword(auth, toAuthEmail(handle), pass);
+        const uid = cred.user.uid;
+        const profileSnap = await getDoc(doc(db, "users", uid));
+        const profile = profileSnap.exists() ? profileSnap.data() : null;
+        const username = profile?.username || handle;
+        const display = profile?.display || username.replace(/_/g, " ").toUpperCase();
+        state.currentUser = { uid, username, display };
+      }
+      enterSearchScreen();
+    } catch (err) {
+      errBox.textContent = (err.message || "Authentication failed").replace("Firebase:", "").trim();
+      errBox.style.display = "block";
+    } finally {
+      $("authSubmitBtn").disabled = false;
+    }
+  });
+
+  onAuthStateChanged(auth, async (user) => {
+    if (user && !state.currentUser) {
+      const profileSnap = await getDoc(doc(db, "users", user.uid));
+      const profile = profileSnap.exists() ? profileSnap.data() : null;
+      const handle = profile?.username || (user.email || "").split("@")[0];
+      if (handle) {
+        state.currentUser = {
+          uid: user.uid,
+          username: handle,
+          display: profile?.display || handle.replace(/_/g, " ").toUpperCase()
+        };
+        enterSearchScreen();
+      }
+    }
+  });
+
+  function enterSearchScreen() {
+    $("accountMenuBtn").textContent = `@${state.currentUser.username}`;
+    $("searchInput").value = "";
+    renderSearchResults("");
+    showScreen("searchScreen");
+  }
+
+  $("accountMenuBtn").addEventListener("click", async () => {
+    if (confirm(`Signed in as @${state.currentUser.username}. Log out?`)) {
+      if (state.unsubMessages) { state.unsubMessages(); state.unsubMessages = null; }
+      await signOut(auth);
+      state.currentUser = null;
+      state.activePeer = null;
+      showScreen("loginScreen");
+    }
+  });
+
+  $("focusSearchBtn").addEventListener("click", () => $("searchInput").focus());
+  let searchTimer = null;
+  $("searchInput").addEventListener("input", (e) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderSearchResults(e.target.value), 220);
+  });
+
+  async function renderSearchResults(queryText) {
+    const q = normalizeHandle(queryText);
+    const container = $("searchResults");
+    container.innerHTML = `<div class="empty-search">Searching...</div>`;
+
+    try {
+      const usersCol = collection(db, "users");
+      let list = [];
+      if (!q) {
+        const snap = await getDocs(usersCol);
+        list = snap.docs.map((d) => d.data()).filter((u) => u.uid !== state.currentUser.uid);
+      } else {
+        const prefixQ = query(
+          usersCol,
+          where("username", ">=", q),
+          where("username", "<=", q + "\uf8ff")
+        );
+        const snap = await getDocs(prefixQ);
+        list = snap.docs.map((d) => d.data()).filter((u) => u.uid !== state.currentUser.uid);
+      }
+
+      container.innerHTML = "";
+      if (!list.length) {
+        container.innerHTML = q
+          ? `<div class="empty-search">No user found for <strong>@${q}</strong>.<br/>Have your partner sign up on Friend Base first!</div>`
+          : `<div class="empty-search">No other users yet.<br/>Ask your partner to create an account!</div>`;
+        return;
+      }
+
+      const exact = q ? list.filter((u) => u.username === q) : [];
+      const others = q ? list.filter((u) => u.username !== q) : list;
+
+      if (exact.length) {
+        const lbl = document.createElement("div"); lbl.className = "section-label"; lbl.textContent = "Exact Match";
+        container.appendChild(lbl);
+        exact.forEach((u) => container.appendChild(makeUserCard(u, "Exact")));
+      }
+      if (others.length) {
+        const lbl = document.createElement("div"); lbl.className = "section-label";
+        lbl.textContent = q ? "Similar Usernames" : "Registered Friends";
+        container.appendChild(lbl);
+        others.forEach((u) => container.appendChild(makeUserCard(u, q ? "Similar" : "User")));
+      }
+    } catch (err) {
+      container.innerHTML = `<div class="empty-search">Error loading users: ${err.message}</div>`;
+    }
+  }
+
+  function makeUserCard(user, badgeText) {
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "user-card";
+    btn.innerHTML = `
+      <div class="avatar-circle">${user.username[0].toUpperCase()}</div>
+      <div class="user-meta">
+        <div class="user-handle">@${user.username}</div>
+        <div class="user-sub">${user.display} • Tap to message</div>
+      </div>
+      <span class="match-badge">${badgeText}</span>
+    `;
+    btn.addEventListener("click", () => window.FriendBase?.openChat(user));
+    return btn;
+  }
+
+  window.FriendBase = { state, $, chatIdFor, formatTime, showScreen, renderSearchResults, db };
+</script>
+<script type="module">
+  import {
+    doc,
+    setDoc,
+    updateDoc,
+    collection,
+    addDoc,
+    onSnapshot,
+    query,
+    orderBy,
+    serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+  const { state, $, chatIdFor, formatTime, showScreen, renderSearchResults, db } = window.FriendBase;
+
+  function openChat(peer) {
+    state.activePeer = peer;
+    state.replyTo = null;
+    $("replyBanner").classList.remove("active");
+    $("chatAvatar").textContent = peer.username[0].toUpperCase();
+    $("chatPeerName").textContent = peer.display || peer.username.toUpperCase();
+    $("chatPeerStatus").textContent = `@${peer.username} • live`;
+
+    if (state.unsubMessages) state.unsubMessages();
+    const cid = chatIdFor(state.currentUser.uid, peer.uid);
+    const q = query(collection(db, "chats", cid, "messages"), orderBy("createdAt", "asc"));
+
+    state.unsubMessages = onSnapshot(q, (snap) => {
+      state.currentMsgs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      renderMessages();
+    });
+
+    showScreen("chatScreen");
+  }
+
+  window.FriendBase.openChat = openChat;
+
+  $("backToSearchBtn").addEventListener("click", () => {
+    if (state.unsubMessages) { state.unsubMessages(); state.unsubMessages = null; }
+    $("emojiTray").classList.remove("active");
+    showScreen("searchScreen");
+    renderSearchResults($("searchInput").value);
+  });
+
+  function renderMessages() {
+    const box = $("chatMessages");
+    const typingEl = $("typingIndicator");
+    box.querySelectorAll(".msg-row").forEach((n) => n.remove());
+
+    const msgs = state.currentMsgs || [];
+    msgs.forEach((msg, idx) => {
+      const isMine = msg.sender === state.currentUser.uid;
+      const row = document.createElement("div");
+      row.className = `msg-row ${isMine ? "outgoing" : "incoming"}`;
+
+      const quoteHtml = msg.replyTo ? `<div class="reply-quote">Replying to: ${escapeHtml(msg.replyTo)}</div>` : "";
+      const imgHtml = msg.image ? `<img class="msg-image" src="${msg.image}" alt="Photo" />` : "";
+      const bodyHtml = msg.unsent ? "Message unsent" : escapeHtml(msg.text || "");
+      const reactionHtml = msg.reaction && !msg.unsent ? `<span class="reaction-pill">${msg.reaction}</span>` : "";
+
+      row.innerHTML = `
+        <div class="bubble-wrap">
+          <div class="bubble ${msg.unsent ? "unsent" : ""}">${quoteHtml}${imgHtml}${bodyHtml}${reactionHtml}</div>
+          ${!msg.unsent ? `<button class="msg-actions-btn" type="button" title="Actions">•••</button>` : ""}
+        </div>
+        <div class="msg-meta">${formatTime(msg.createdAt)}${isMine && idx === msgs.length - 1 ? " • Sent" : ""}</div>
+      `;
+
+      const bubble = row.querySelector(".bubble");
+      let lastTap = 0;
+      bubble.addEventListener("click", async () => {
+        if (msg.unsent) return;
+        const now = Date.now();
+        if (now - lastTap < 320) {
+          const cid = chatIdFor(state.currentUser.uid, state.activePeer.uid);
+          await updateDoc(doc(db, "chats", cid, "messages", msg.id), {
+            reaction: msg.reaction === "❤️" ? null : "❤️"
+          });
+        }
+        lastTap = now;
+      });
+
+      const actBtn = row.querySelector(".msg-actions-btn");
+      if (actBtn) actBtn.addEventListener("click", () => openActionSheet(msg.id));
+      box.insertBefore(row, typingEl);
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function sendMessage({ text = "", image = null }) {
+    const clean = text.trim();
+    if (!clean && !image) return;
+    if (!state.activePeer) return;
+
+    const cid = chatIdFor(state.currentUser.uid, state.activePeer.uid);
+    const replyCopy = state.replyTo;
+    state.replyTo = null;
+    $("replyBanner").classList.remove("active");
+    $("chatInput").value = "";
+
+    await setDoc(doc(db, "chats", cid), {
+      members: [state.currentUser.uid, state.activePeer.uid],
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+
+    await addDoc(collection(db, "chats", cid, "messages"), {
+      sender: state.currentUser.uid,
+      text: clean,
+      image: image || null,
+      createdAt: serverTimestamp(),
+      reaction: null,
+      replyTo: replyCopy,
+      unsent: false
+    });
+  }
+
+  $("sendBtn").addEventListener("click", () => sendMessage({ text: $("chatInput").value }));
+  $("chatInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); sendMessage({ text: $("chatInput").value }); }
+  });
+
+  $("emojiToggleBtn").addEventListener("click", () => $("emojiTray").classList.toggle("active"));
+  $("emojiTray").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => { $("chatInput").value += btn.textContent; $("chatInput").focus(); });
+  });
+
+  $("photoBtn").addEventListener("click", () => $("photoInput").click());
+  $("photoInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => sendMessage({ image: reader.result });
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  });
+
+  function openActionSheet(msgId) {
+    state.selectedMsgId = msgId;
+    const msg = state.currentMsgs.find((m) => m.id === msgId);
+    if (!msg) return;
+    $("sheetUnsendBtn").style.display = msg.sender === state.currentUser.uid ? "block" : "none";
+    $("sheetBackdrop").classList.add("active");
+  }
+  function closeActionSheet() { state.selectedMsgId = null; $("sheetBackdrop").classList.remove("active"); }
+
+  $("sheetCloseBtn").addEventListener("click", closeActionSheet);
+  $("sheetBackdrop").addEventListener("click", (e) => { if (e.target === $("sheetBackdrop")) closeActionSheet(); });
+  $("reactionBar").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const msg = state.currentMsgs.find((m) => m.id === state.selectedMsgId);
+      if (msg) {
+        const cid = chatIdFor(state.currentUser.uid, state.activePeer.uid);
+        await updateDoc(doc(db, "chats", cid, "messages", msg.id), {
+          reaction: msg.reaction === btn.dataset.emoji ? null : btn.dataset.emoji
+        });
+      }
+      closeActionSheet();
+    });
+  });
+  $("sheetReplyBtn").addEventListener("click", () => {
+    const msg = state.currentMsgs.find((m) => m.id === state.selectedMsgId);
+    if (msg) {
+      state.replyTo = msg.text || "Photo";
+      $("replyBannerText").textContent = `Replying to: ${state.replyTo}`;
+      $("replyBanner").classList.add("active");
+    }
+    closeActionSheet();
+  });
+  $("cancelReplyBtn").addEventListener("click", () => { state.replyTo = null; $("replyBanner").classList.remove("active"); });
+  $("sheetCopyBtn").addEventListener("click", () => {
+    const msg = state.currentMsgs.find((m) => m.id === state.selectedMsgId);
+    if (msg?.text) navigator.clipboard?.writeText(msg.text).catch(() => {});
+    closeActionSheet();
+  });
+  $("sheetUnsendBtn").addEventListener("click", async () => {
+    const msg = state.currentMsgs.find((m) => m.id === state.selectedMsgId);
+    if (msg && msg.sender === state.currentUser.uid) {
+      const cid = chatIdFor(state.currentUser.uid, state.activePeer.uid);
+      await updateDoc(doc(db, "chats", cid, "messages", msg.id), {
+        unsent: true,
+        reaction: null
+      });
+    }
+    closeActionSheet();
+  });
+
+  function escapeHtml(str) {
+    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+</script>
+</body>
+</html>
